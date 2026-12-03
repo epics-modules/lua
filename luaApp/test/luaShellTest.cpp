@@ -265,6 +265,40 @@ static void testDeprecatedAliasesForward(void)
     remove(outpath);
 }
 
+/* ---- Bare iocsh command resolution (unqualified, no iocsh. prefix) ---- */
+
+static void testRunStringBareIocsh(void)
+{
+    testDiag("===== run/load: luaRunString bare iocsh command =====");
+
+    /* epicsEnvSet is an iocsh command. Calling it WITHOUT the iocsh.
+     * prefix must resolve through the iocsh scope installed on shell-run
+     * scripts. */
+    int status = luaRunString(
+        "epicsEnvSet('LUA_BARE_RS', 'bare-ok')", NULL, NULL);
+    testOk(status == 0, "luaRunString with bare iocsh command returns 0");
+
+    const char* val = getenv("LUA_BARE_RS");
+    testOk(val != NULL && strcmp(val, "bare-ok") == 0,
+           "bare iocsh command resolved in luaRunString: LUA_BARE_RS='%s'",
+           val ? val : "(null)");
+}
+
+static void testRunFileBareIocsh(void)
+{
+    testDiag("===== run/load: luaRunFile bare iocsh command =====");
+
+    /* The fixture calls a bare (unqualified) iocsh command. */
+    int status = luaRunFile("luaRunFileBareTest.lua", NULL, NULL);
+    testOk(status == 0, "luaRunFile with bare iocsh command returns 0, got %d",
+           status);
+
+    const char* val = getenv("LUA_BARE_RF");
+    testOk(val != NULL && strcmp(val, "bare-ok") == 0,
+           "bare iocsh command resolved in luaRunFile: LUA_BARE_RF='%s'",
+           val ? val : "(null)");
+}
+
 /* ---- Stage 4: path unification ---- */
 
 static void testPathEnvLocate(void)
@@ -1094,6 +1128,8 @@ MAIN(luaShellTest)
     testRunFileMacros();
     testRunFileNotFound();
     testRunFileAsync();
+    testRunStringBareIocsh();
+    testRunFileBareIocsh();
     testDeprecatedAliasesForward();
 
     /* Stage 4: path unification */

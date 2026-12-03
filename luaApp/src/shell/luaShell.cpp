@@ -625,18 +625,33 @@ static void shellCallFunc(const iocshArgBuf* args)
 	luaShell(args[0].sval, args[1].sval);
 }
 
-static void initState(lua_State* state)
+/*
+ * Installs the bindings that let a state run bare (unqualified) iocsh
+ * commands: the iocsh_meta metatable as a scope on _G so names like
+ * dbLoadRecords(...) resolve without the iocsh. prefix, plus the
+ * pdbbase global that l_call passes through to those commands. Used by
+ * the shell entry points (luaShell, luaCmd/luaRunString, luaRunFile)
+ * so scripts run directly from the IOC/lua shell can use bare iocsh
+ * commands. States created for device support, script records, and
+ * luaPortDriver intentionally do not get these bindings.
+ */
+static void installIocshBindings(lua_State* state)
 {
 	luaL_getmetatable(state, "iocsh_meta");
 	luaPushScope(state);
+
+	lua_pushlightuserdata(state, iocshPpdbbase);
+	lua_setglobal(state, "pdbbase");
+}
+
+static void initState(lua_State* state)
+{
+	installIocshBindings(state);
 
 	lua_newtable(state);
 	lua_setfield(state, LUA_REGISTRYINDEX, "OSI_REDIRECTS_STACK");
 
 	lua_register(state, "exec", l_execcode);
-
-	lua_pushlightuserdata(state, iocshPpdbbase);
-	lua_setglobal(state, "pdbbase");
 }
 
 
@@ -724,8 +739,7 @@ epicsShareFunc int epicsShareAPI luaCmd(lua_State* state, const char* command, c
 	if (state)    { used_environ = state; }
 	else          { used_environ = luaCreateState(); }
 
-	luaL_getmetatable(used_environ, "iocsh_meta");
-	luaPushScope(used_environ);
+	installIocshBindings(used_environ);
 
 	if (macros)    { luaLoadMacros(used_environ, macros); }
 
@@ -906,6 +920,12 @@ epicsShareFunc int epicsShareAPI luaRunFile(const char* filename, const char* ma
 	}
 
 	lua_State* state = luaCreateState();
+
+	/* Install the bare-iocsh bindings (scope + pdbbase) before macros,
+	 * so the macro scope sits on top of the iocsh scope (matching the
+	 * shell's initState-then-macros ordering). The state is unref'd
+	 * after running, so no explicit pop is needed. */
+	installIocshBindings(state);
 
 	if (macros)    { luaLoadMacros(state, macros); }
 
