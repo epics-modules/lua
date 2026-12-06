@@ -324,6 +324,12 @@ static int initState(luascriptRecord* record)
 
 	if (((rpvtStruct*) record->rpvt)->my_state == true && record->state != NULL)   { luaStateUnref((lua_State*) record->state); }
 
+	/* The old state is being discarded, taking its registry (and the
+	 * compiled PCAL chunk) with it. pcalRef is a ref number valid only in
+	 * that state; reset it so compilePcal() on the fresh state does not
+	 * luaL_unref a stale number into the new state's registry. */
+	((rpvtStruct*) record->rpvt)->pcalRef = LUA_NOREF;
+
 	((rpvtStruct*) record->rpvt)->stateReloaded = 1;
 
 	return getState(record, curr.first);

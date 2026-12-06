@@ -635,6 +635,92 @@ static void testPcalError(void)
 }
 
 
+/* ---- Issue 3: pcalRef must not go stale across a state swap ---- */
+
+/* Deterministic demonstration of the hazard the fix prevents: a registry
+ * ref number obtained from one state, if luaL_unref'd against a DIFFERENT
+ * state, corrupts an unrelated slot in that other state's registry.
+ *
+ * This mirrors exactly what compilePcal() did after a RELO swap when
+ * pvt->pcalRef was carried over from the old state: luaL_unref(newState,
+ * staleRef) discards whatever the new state had stored at that slot and
+ * puts the slot on the free list, so a subsequent luaL_ref hands the same
+ * slot out again -- two independent refs aliasing one registry slot.
+ *
+ * The test shows the aliasing concretely (not relying on a crash), so it
+ * documents why the swap path must reset pcalRef to LUA_NOREF.
+ */
+static void testStaleRegistryRefAliases(void)
+{
+    testDiag("===== Issue 3: stale registry ref aliases a slot in another state =====");
+
+    lua_State* oldState = luaCreateState();
+    lua_State* newState = luaCreateState();
+
+    /* Obtain a ref number in the old state (stands in for pcalRef). */
+    lua_pushstring(oldState, "old-pcal-chunk");
+    int staleRef = luaL_ref(oldState, LUA_REGISTRYINDEX);
+    testOk(staleRef != LUA_NOREF && staleRef != LUA_REFNIL,
+           "obtained a registry ref in the old state (ref=%d)", staleRef);
+
+    /* In the new state, store a sentinel at that SAME ref number so we can
+     * observe whether a stale unref clobbers it. Fill the free list up to
+     * staleRef by taking refs until luaL_ref returns staleRef. */
+    int got = LUA_NOREF;
+    int guard = 0;
+    while (got != staleRef && guard++ < 1000)
+    {
+        lua_pushfstring(newState, "slot-%d", guard);
+        got = luaL_ref(newState, LUA_REGISTRYINDEX);
+    }
+    testOk(got == staleRef,
+           "reserved the same ref number in the new state (ref=%d)", got);
+
+    /* Confirm the sentinel is retrievable before the stale unref. */
+    lua_rawgeti(newState, LUA_REGISTRYINDEX, staleRef);
+    int beforeType = lua_type(newState, -1);
+    lua_pop(newState, 1);
+    testOk(beforeType == LUA_TSTRING,
+           "new state slot holds the sentinel before the stale unref");
+
+    /* The bug: unref the OLD state's ref number against the NEW state. */
+    luaL_unref(newState, LUA_REGISTRYINDEX, staleRef);
+
+    /* The slot is now free; the next luaL_ref reclaims it, aliasing the
+     * number a caller might still believe points at the sentinel. */
+    lua_pushstring(newState, "unrelated-later-value");
+    int reclaimed = luaL_ref(newState, LUA_REGISTRYINDEX);
+    testOk(reclaimed == staleRef,
+           "a later luaL_ref reclaimed the clobbered slot (ref=%d) -- "
+           "proves the aliasing", reclaimed);
+
+    luaStateUnref(oldState);
+    luaStateUnref(newState);
+}
+
+/* Record-level regression: RELO=Every Processing with a PCAL expression on
+ * a private (unnamed) state. Each process swaps the state; the fix resets
+ * pcalRef to LUA_NOREF across the swap so compilePcal does not unref a
+ * stale number in the new state's registry. Processing repeatedly must
+ * stay correct and must not crash/corrupt (run under valgrind in CI). */
+static void testReloPcalNoStaleRef(void)
+{
+    testDiag("===== Issue 3: RELO + PCAL does not carry a stale pcalRef =====");
+
+    for (int i = 1; i <= 25; i++)
+    {
+        testdbPutFieldOk("test:setA", DBF_DOUBLE, (double) i);
+        testdbPutFieldOk("test:relo_pcal.PROC", DBF_LONG, 1);
+    }
+
+    /* PCAL="1" is always true, so CODE (A+1) runs every process. After the
+     * last iteration A=25 -> VAL=26, proving PCAL compiled/evaluated
+     * correctly on the freshly swapped state across many reloads. */
+    testdbGetFieldEqual("test:relo_pcal.VAL", DBF_DOUBLE, 26.0);
+    testdbGetFieldEqual("test:relo_pcal.SEVR", DBF_SHORT, (int) NO_ALARM);
+}
+
+
 /* ---- Issue 2: reload-in-place for a shared (named) state ---- */
 
 /* Resolve a luascript record and return its current lua_State*. */
@@ -843,6 +929,10 @@ MAIN(luaScriptTest)
     /* RELO (state reload) */
     testReloAlways();
     testReloFile();
+
+    /* Issue 3: pcalRef must not go stale across a state swap */
+    testStaleRegistryRefAliases();
+    testReloPcalNoStaleRef();
 
     /* Issue 2: reload-in-place on a shared (named) state */
     testReloSharedStateInPlace();
