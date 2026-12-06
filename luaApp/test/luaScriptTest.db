@@ -330,3 +330,16 @@ record(luascript, "$(P)relo_file") {
 	field(INPB, "$(P)setB")
 	field(RELO, "Every Processing")
 }
+
+# --- Issue 2: reload-in-place for a shared (named) state ---
+
+# A luascript that names its own state and bumps a run counter each
+# process, with RELO=Every Processing. shared_bump() calls
+# luaNameState('issue2_shared') so the owned state becomes shared. On
+# reload the state must NOT be swapped out from under other users that
+# reached it via the name (verified in luaScriptTest.cpp by inspecting
+# record->state and attaching a Protocol to the named state).
+record(luascript, "$(P)shared_owner") {
+	field(CODE, "@luaScriptTest.lua shared_bump()")
+	field(RELO, "Every Processing")
+}

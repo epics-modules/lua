@@ -18,6 +18,10 @@
 #include <envDefs.h>
 #include <alarm.h>
 
+#include "luaEpics.h"
+#include "devUtil.h"
+#include "luascriptRecord.h"
+
 extern "C" {
     void luaTest_registerRecordDeviceDriver(struct dbBase *);
 }
@@ -631,6 +635,109 @@ static void testPcalError(void)
 }
 
 
+/* ---- Issue 2: reload-in-place for a shared (named) state ---- */
+
+/* Resolve a luascript record and return its current lua_State*. */
+static lua_State* ownerState(const char* pvname)
+{
+    DBADDR addr;
+    if (dbNameToAddr(pvname, &addr) != 0) { return NULL; }
+    luascriptRecord* rec = (luascriptRecord*) addr.precord;
+    return (lua_State*) rec->state;
+}
+
+/* When a luascript owns its state AND the running script has named that
+ * state (making it shared), a RELO=Every Processing reload must NOT swap
+ * record->state to a fresh state -- that would orphan every other user
+ * that reached the state via the name. The reload must happen in place on
+ * the same lua_State so all users stay in sync.
+ *
+ * shared_owner's script (shared_bump) calls luaNameState('issue2_shared')
+ * and bumps a run counter each process. We stand in for a DTYP consumer
+ * by attaching a Protocol to the named state, then confirm that after a
+ * reload: (a) the luascript's state pointer is unchanged, and (b) the
+ * attached consumer still sees the SAME state the luascript is using.
+ */
+static void testReloSharedStateInPlace(void)
+{
+    testDiag("===== Issue 2: RELO reload-in-place on a shared (named) state =====");
+
+    /* First process: the script names its own state and sets run_count=1. */
+    testdbPutFieldOk("test:shared_owner.PROC", DBF_LONG, 1);
+
+    lua_State* before = ownerState("test:shared_owner");
+    testOk(before != NULL, "shared_owner has a state after first process");
+
+    lua_State* named = luaFindState("issue2_shared");
+    testOk(named == before,
+           "named 'issue2_shared' resolves to the owner's state");
+
+    /* Stand in for a DTYP consumer sharing the state via the name. */
+    Protocol* consumer = NULL;
+    {
+        struct link l;
+        memset(&l, 0, sizeof(l));
+        l.type = INST_IO;
+        l.value.instio.string = (char*) "issue2_shared get_run_count";
+        consumer = parseINPOUT(&l);
+    }
+    testOk(consumer != NULL && consumer->state == before,
+           "consumer Protocol attached to the shared state");
+
+    /* Second process: RELO=Every Processing triggers a reload. Because
+     * the state is shared, the reload must stay on the same state. */
+    testdbPutFieldOk("test:shared_owner.PROC", DBF_LONG, 1);
+
+    lua_State* after = ownerState("test:shared_owner");
+
+    testOk(after == before,
+           "owner's state pointer unchanged across reload "
+           "(before=%p after=%p)", (void*) before, (void*) after);
+
+    if (consumer)
+    {
+        testOk(consumer->state == after,
+               "consumer still shares the owner's current state after reload");
+    }
+
+    /* After a reload-in-place the counter should have advanced to 2 in
+     * the one shared state (both the owner and the consumer observe it). */
+    if (after)
+    {
+        LuaStateGuard guard(after);
+        lua_getglobal(after, "run_count");
+        lua_Integer rc = lua_tointeger(after, -1);
+        lua_pop(after, 1);
+        testOk(rc == 2,
+               "shared run_count advanced to 2 after reload, got %d",
+               (int) rc);
+    }
+
+    if (consumer)
+    {
+        luaStateUnref(consumer->state);
+        delete consumer;
+    }
+
+    /* E2: the reload-on-shared-state demotion is warn-only -- the record
+     * keeps working and must NOT be driven into an alarm state. */
+    testdbGetFieldEqual("test:shared_owner.SEVR", DBF_SHORT, (int) NO_ALARM);
+
+    /* A further reload still tracks the shared counter (run 3) and the
+     * one-time warning latch must not change the result. */
+    testdbPutFieldOk("test:shared_owner.PROC", DBF_LONG, 1);
+    if (after)
+    {
+        LuaStateGuard guard(after);
+        lua_getglobal(after, "run_count");
+        lua_Integer rc = lua_tointeger(after, -1);
+        lua_pop(after, 1);
+        testOk(rc == 3,
+               "shared run_count advanced to 3 on third process, got %d",
+               (int) rc);
+    }
+}
+
 MAIN(luaScriptTest)
 {
     testPlan(0);
@@ -736,6 +843,9 @@ MAIN(luaScriptTest)
     /* RELO (state reload) */
     testReloAlways();
     testReloFile();
+
+    /* Issue 2: reload-in-place on a shared (named) state */
+    testReloSharedStateInPlace();
 
     testIocShutdownOk();
     testdbCleanup();

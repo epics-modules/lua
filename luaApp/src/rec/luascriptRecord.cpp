@@ -118,6 +118,7 @@ typedef struct rpvtStruct {
 	int			pcalRef;       /* luaL_ref key for compiled PCAL chunk */
 	short		stateReloaded; /* force changed flags true after state reload */
 	bool        my_state;
+	bool        warnedSharedReload; /* one-time warning latch: RELO on a shared state */
 } rpvtStruct;
 
 extern "C"
@@ -237,6 +238,44 @@ static int getState(luascriptRecord* record, std::string name)
 
 
 /*
+ * reloadInPlace -- handle a reload of an owned state that has since been
+ * shared via a name, WITHOUT swapping it for a fresh state. Swapping
+ * would orphan every other user that reached the state through the name.
+ *
+ * A shared state is kept live and intact: its globals persist across
+ * reloads, which is the whole purpose of sharing (both inline CODE and
+ * DTYP device support rely on the shared state carrying data between
+ * processings). We therefore do NOT re-run the script file here -- doing
+ * so would reset the shared top-level globals out from under every other
+ * user on every process. The reload reduces to re-marking stateReloaded
+ * so the record's change-detection (PCAL "_X"/changed) behaves as it does
+ * for a normal reload. Picking up on-disk file edits requires FRLD/CODE
+ * re-entry on a private (unshared) state.
+ *
+ * A reload was requested (RELO/FRLD) but cannot swap the state, which is
+ * a surprising demotion -- warn once per record so the behavior is
+ * discoverable, without alarming the record (it is still working) or
+ * spamming the log on every RELO=Always process.
+ */
+static int reloadInPlace(luascriptRecord* record)
+{
+	rpvtStruct* pvt = (rpvtStruct*) record->rpvt;
+
+	if (! pvt->warnedSharedReload)
+	{
+		errlogPrintf("%s: state reload requested but the Lua state is shared "
+		             "(named via luaNameState); reloading in place without "
+		             "swapping so other users are not stranded. Shared-state "
+		             "globals persist across reloads.\n",
+		             record->name);
+		pvt->warnedSharedReload = true;
+	}
+
+	pvt->stateReloaded = 1;
+	return 0;
+}
+
+/*
  * Initializes/Reinitializes Lua state according to the CODE field
  */
 static int initState(luascriptRecord* record)
@@ -263,6 +302,24 @@ static int initState(luascriptRecord* record)
 	if (record->relo == luascriptRELO_NewFile)
 	{
 		if (curr.first == prev.first && record->state != NULL)    { return 0; }
+	}
+
+	/* If we own a state that has since been named (shared), a reload must
+	 * stay on the same lua_State: swapping it would orphan every other
+	 * user that reached the state via the name. Reload in place instead.
+	 *
+	 * This applies only while the CODE still targets this owned state --
+	 * inline CODE (empty filename) or a file-based script (the filename
+	 * resolves to a file). If the CODE was edited to point at a DIFFERENT
+	 * named state (filename that is neither empty nor a file), fall
+	 * through to the normal path so the record re-binds correctly; the
+	 * old shared state keeps living on its own named reference. */
+	if (((rpvtStruct*) record->rpvt)->my_state == true &&
+	    record->state != NULL &&
+	    luaStateIsNamed((lua_State*) record->state) &&
+	    (curr.first.empty() || !luaLocateFile(curr.first).empty()))
+	{
+		return reloadInPlace(record);
 	}
 
 	if (((rpvtStruct*) record->rpvt)->my_state == true && record->state != NULL)   { luaStateUnref((lua_State*) record->state); }
@@ -1293,12 +1350,14 @@ static long process(dbCommon* common)
 			db_post_events(record, &record->err, DBE_VALUE);
 		}
 
-		/* Reload state if configured. Done OUTSIDE the per-state lock:
-		 * initState() may luaStateUnref()/recreate record->state, which
-		 * would free the very mutex a guard is holding. This is safe
-		 * because the pact interlock (above) prevents concurrent access
-		 * to this record's state during the swap, and owned states are
-		 * private to the record. */
+		/* Reload state if configured. Called OUTSIDE the per-state lock:
+		 * on the swap path initState() may luaStateUnref()/recreate
+		 * record->state, which would free the very mutex a guard is
+		 * holding. The pact interlock (above) prevents a concurrent
+		 * async callback for THIS record during the swap, and a private
+		 * (unnamed) owned state has no other users. If the owned state
+		 * has been shared via a name, initState() does not swap it at all
+		 * (see reloadInPlace), so shared users are never stranded. */
 		if (record->relo == luascriptRELO_Always)
 		{
 			memset(record->pcode, 0, CODE_SIZE);
