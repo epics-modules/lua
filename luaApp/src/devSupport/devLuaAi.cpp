@@ -82,21 +82,16 @@ static long initRecord (dbCommon* record)
 extern "C"
 {
 
-struct {
-    long number;
-    DEVSUPFUN report;
-    DEVSUPFUN init;
-    DEVSUPFUN init_record;
-    DEVSUPFUN get_ioint_info;
-    DEVSUPFUN read;
-    DEVSUPFUN special_linconv;
-} devLuaAi = {
-    6,
-    NULL,
-    NULL,
-    DEVSUPFUN_CAST initRecord,
-    NULL,
-    DEVSUPFUN_CAST readData,
+#ifndef HAS_aidset
+typedef struct aidset {
+    dset common;
+    long (*read_ai)(struct aiRecord *prec);
+    long (*special_linconv)(struct aiRecord *prec, int after);
+} aidset;
+#endif
+aidset devLuaAi = {
+    { 6, NULL, NULL, initRecord, NULL },
+    readData,
     NULL
 };
 

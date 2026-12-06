@@ -89,20 +89,15 @@ static long initRecord (dbCommon* record)
 extern "C"
 {
 
-struct {
-    long number;
-    DEVSUPFUN report;
-    DEVSUPFUN init;
-    DEVSUPFUN init_record;
-    DEVSUPFUN get_ioint_info;
-    DEVSUPFUN read_wf;
-} devLuaWaveform = {
-    5,
-    NULL,
-    NULL,
-    DEVSUPFUN_CAST initRecord,
-    NULL,
-    DEVSUPFUN_CAST readData
+#ifndef HAS_wfdset
+typedef struct wfdset {
+    dset common;
+    long (*read_wf)(struct waveformRecord *prec);
+} wfdset;
+#endif
+wfdset devLuaWaveform = {
+    { 5, NULL, NULL, initRecord, NULL },
+    readData
 };
 
 epicsExportAddress(dset, devLuaWaveform);

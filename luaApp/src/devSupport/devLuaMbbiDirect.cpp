@@ -90,20 +90,15 @@ static long initRecord (dbCommon* record)
 extern "C"
 {
 
-struct {
-    long number;
-    DEVSUPFUN report;
-    DEVSUPFUN init;
-    DEVSUPFUN init_record;
-    DEVSUPFUN get_ioint_info;
-    DEVSUPFUN read;
-} devLuaMbbiDirect = {
-    5,
-    NULL,
-    NULL,
-    DEVSUPFUN_CAST initRecord,
-    NULL,
-    DEVSUPFUN_CAST readData
+#ifndef HAS_mbbidirectdset
+typedef struct mbbidirectdset {
+    dset common;
+    long (*read_mbbi)(struct mbbiDirectRecord *prec);
+} mbbidirectdset;
+#endif
+mbbidirectdset devLuaMbbiDirect = {
+    { 5, NULL, NULL, initRecord, NULL },
+    readData
 };
 
 epicsExportAddress(dset, devLuaMbbiDirect);

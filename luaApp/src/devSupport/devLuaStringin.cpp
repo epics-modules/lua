@@ -84,20 +84,15 @@ static long initRecord (dbCommon* record)
 extern "C"
 {
 
-struct {
-    long number;
-    DEVSUPFUN report;
-    DEVSUPFUN init;
-    DEVSUPFUN init_record;
-    DEVSUPFUN get_ioint_info;
-    DEVSUPFUN read;
-} devLuaStringin = {
-    5,
-    NULL,
-    NULL,
-    DEVSUPFUN_CAST initRecord,
-    NULL,
-    DEVSUPFUN_CAST readData
+#ifndef HAS_stringindset
+typedef struct stringindset {
+    dset common;
+    long (*read_stringin)(struct stringinRecord *prec);
+} stringindset;
+#endif
+stringindset devLuaStringin = {
+    { 5, NULL, NULL, initRecord, NULL },
+    readData
 };
 
 epicsExportAddress(dset, devLuaStringin);

@@ -92,20 +92,15 @@ static long initRecord (dbCommon* record)
 extern "C"
 {
 
-struct {
-    long number;
-    DEVSUPFUN report;
-    DEVSUPFUN init;
-    DEVSUPFUN init_record;
-    DEVSUPFUN get_ioint_info;
-    DEVSUPFUN read_string;
-} devLuaLsi = {
-    5,
-    NULL,
-    NULL,
-    DEVSUPFUN_CAST initRecord,
-    NULL,
-    DEVSUPFUN_CAST readData
+#ifndef HAS_lsidset
+typedef struct lsidset {
+    dset common;
+    long (*read_string)(struct lsiRecord *prec);
+} lsidset;
+#endif
+lsidset devLuaLsi = {
+    { 5, NULL, NULL, initRecord, NULL },
+    readData
 };
 
 epicsExportAddress(dset, devLuaLsi);

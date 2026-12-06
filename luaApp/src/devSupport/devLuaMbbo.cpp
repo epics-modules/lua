@@ -56,20 +56,15 @@ static long initRecord (dbCommon* record)
 extern "C"
 {
 
-struct {
-    long number;
-    DEVSUPFUN report;
-    DEVSUPFUN init;
-    DEVSUPFUN init_record;
-    DEVSUPFUN get_ioint_info;
-    DEVSUPFUN write;
-} devLuaMbbo = {
-    5,
-    NULL,
-    NULL,
-    DEVSUPFUN_CAST initRecord,
-    NULL,
-    DEVSUPFUN_CAST writeData
+#ifndef HAS_mbbodset
+typedef struct mbbodset {
+    dset common;
+    long (*write_mbbo)(struct mbboRecord *prec);
+} mbbodset;
+#endif
+mbbodset devLuaMbbo = {
+    { 5, NULL, NULL, initRecord, NULL },
+    writeData
 };
 
 epicsExportAddress(dset, devLuaMbbo);

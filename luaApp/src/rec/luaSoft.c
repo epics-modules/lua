@@ -20,20 +20,16 @@
 
 static long write_Script(luascriptRecord *record);
 
-struct {
-	long		number;
-	DEVSUPFUN	report;
-	DEVSUPFUN	init;
-	DEVSUPFUN	init_record;
-	DEVSUPFUN	get_ioint_info;
-	DEVSUPFUN	write;
-} devLuaSoft = {
-	5,
-	NULL,
-	NULL,
-	NULL,
-	NULL,
-	(DEVSUPFUN)write_Script
+/* luascript is a record type defined by this module, so base never
+ * publishes a typed dset for it; declare the layout locally. */
+typedef struct luascriptdset {
+	dset common;
+	long (*write)(struct luascriptRecord *prec);
+} luascriptdset;
+
+luascriptdset devLuaSoft = {
+	{ 5, NULL, NULL, NULL, NULL },
+	write_Script
 };
 
 epicsExportAddress(dset,devLuaSoft);

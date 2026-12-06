@@ -133,6 +133,20 @@ now exclusively means extension registration.
   values, `luaRegisterState` name collisions, legacy port-driver parameter
   callbacks and octet bounds, and `param.uint32digital` parameter typing.
 
+### Internal Changes
+
+- **Device support now uses typed DSET tables.** All DTYP "lua" device support
+  (`ai`, `ao`, `bi`, `bo`, `mbbi`, `mbbo`, `mbbiDirect`, `mbboDirect`, `longin`,
+  `longout`, `stringin`, `stringout`, `lsi`, `lso`, `waveform`, `aai`, `aao`,
+  `int64in`, `int64out`) uses the per-record typed dset structures
+  (`aidset`, `bidset`, ...) when built against a base that publishes them, in
+  place of the previous anonymous structs with cast function pointers. This
+  removes casts between incompatible function-pointer types, which newer
+  toolchains reject. Builds against older base fall back to a locally declared
+  copy of the typed dset, so the module still compiles on EPICS base 3.15.x and
+  later (as before, `int64in`/`int64out` require base 7.0+). There is no change
+  to any public API or record behavior.
+
 
 Release 3-1
 -----------
