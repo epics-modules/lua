@@ -1097,6 +1097,44 @@ static void testInfoNilInput(void)
 }
 
 
+/* Issue 5: luashBegin snapshots default_state under its mutex and takes a
+ * reference on it before running the (possibly long) shell body, releasing
+ * it afterwards, so the common state cannot be torn down mid-body if it is
+ * later cleared/replaced on another thread. This exercises the
+ * default-state path end to end: set a common state, run a script through
+ * luaShell (which routes through the snapshot branch), and confirm the
+ * state is still usable afterward. */
+static void testDefaultStateShellRun(void)
+{
+    testDiag("===== Issue 5: luaShell on the common (default) state =====");
+
+    luashSetCommonState("issue5_default");
+    lua_State* def = luaFindState("issue5_default");
+    testOk(def != NULL, "common (default) state established");
+
+    /* luaShell with NULL state routes through luashBegin's default-state
+     * snapshot branch. The fixture sets a marker global in that state. */
+    luaShell("luaShellCommonStateTest.lua", NULL);
+
+    /* The common state survived the body and is still usable: the marker
+     * the fixture set is readable. */
+    if (def)
+    {
+        LuaStateGuard guard(def);
+        lua_getglobal(def, "issue5_marker");
+        int marker = lua_tointeger(def, -1);
+        lua_pop(def, 1);
+        testOk(marker == 1,
+               "common state usable after shell body (marker=%d)", marker);
+    }
+
+    /* Clearing the common state must not disturb the still-live state. */
+    luashSetCommonState(NULL);
+    testOk(luaFindState("issue5_default") == def,
+           "named state persists after clearing the common-state pointer");
+}
+
+
 MAIN(luaShellTest)
 {
     testPlan(0);
@@ -1169,6 +1207,9 @@ MAIN(luaShellTest)
     /* info() function */
     testInfoNoArgs();
     testInfoNilInput();
+
+    /* Issue 5: default-state snapshot reference */
+    testDefaultStateShellRun();
 
     testIocShutdownOk();
     testdbCleanup();

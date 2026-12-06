@@ -684,6 +684,14 @@ static int luashBegin(const char* pathname, const char* macros, lua_State* state
 	{
 		epicsGuard<epicsMutex> guard(defaultStateMutex);
 		check_state = default_state;
+
+		/* Take a reference on the snapshot WHILE holding the mutex, so it
+		 * is atomic with reading default_state: nothing can drop the
+		 * state's last reference between the snapshot and the ref. This
+		 * keeps the state alive for the whole (possibly long-running)
+		 * luashBody even if default_state is later cleared/replaced on
+		 * another thread. Released after the body below. */
+		if (check_state != NULL)    { luaStateRef(check_state); }
 	}
 
 	if (check_state != NULL)
@@ -700,10 +708,10 @@ static int luashBegin(const char* pathname, const char* macros, lua_State* state
 
 	luashBody(shell_state, pathname, macros);
 
-	if (check_state == NULL)
-	{
-		luaStateUnref(shell_state);
-	}
+	/* Release our hold: the create-path state (check_state == NULL) is
+	 * owned here; the snapshot-path state was ref'd above. Either way we
+	 * drop exactly one reference. */
+	luaStateUnref(shell_state);
 
 	epicsThreadPrivateSet(shellStateId, NULL);
 

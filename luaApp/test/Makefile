@@ -63,6 +63,7 @@ testHarness_SRCS += luaShellTest.cpp
 TESTFILES += ../luaRunFileTest.lua
 TESTFILES += ../luaRunFileBareTest.lua
 TESTFILES += ../luaPathModule.lua
+TESTFILES += ../luaShellCommonStateTest.lua
 TESTS += luaShellTest
 
 # --- epics library tests ---
