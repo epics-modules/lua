@@ -42,6 +42,66 @@ extern "C" {
     void luaTest_registerRecordDeviceDriver(struct dbBase *);
 }
 
+
+/*
+ * Capture stdout for one luaL_dostring call so info()'s printed listing
+ * can be asserted (it returns nothing). The original stdout fd is saved
+ * with dup() and restored with dup2(), preserving wherever the harness
+ * pointed stdout (a pipe/file for TAP under runtests) exactly.
+ */
+#ifdef _WIN32
+#  include <io.h>
+#  define SH_DUP    _dup
+#  define SH_DUP2   _dup2
+#  define SH_CLOSE  _close
+#  define SH_FILENO _fileno
+#else
+#  define SH_DUP    dup
+#  define SH_DUP2   dup2
+#  define SH_CLOSE  close
+#  define SH_FILENO fileno
+#endif
+
+static int runCapturingStdout(lua_State* L, const char* code,
+                              char* out, size_t outsize)
+{
+    const char* capfile = "luaShellInfoCapture.out";
+
+    out[0] = '\0';
+
+    fflush(stdout);
+
+    int saved_fd = SH_DUP(SH_FILENO(stdout));
+    FILE* cap = fopen(capfile, "w+");
+    if (saved_fd < 0 || cap == NULL)
+    {
+        if (cap)           { fclose(cap); }
+        if (saved_fd >= 0) { SH_CLOSE(saved_fd); }
+        return -1;
+    }
+
+    SH_DUP2(SH_FILENO(cap), SH_FILENO(stdout));
+
+    int status = luaL_dostring(L, code);
+
+    fflush(stdout);
+
+    SH_DUP2(saved_fd, SH_FILENO(stdout));
+    SH_CLOSE(saved_fd);
+    fclose(cap);
+
+    FILE* f = fopen(capfile, "r");
+    if (f)
+    {
+        size_t n = fread(out, 1, outsize - 1, f);
+        out[n] = '\0';
+        fclose(f);
+    }
+
+    remove(capfile);
+    return status;
+}
+
 static void testCreateState(void)
 {
     testDiag("===== Lua shell: luaCreateState =====");
@@ -1078,8 +1138,13 @@ static void testInfoNoArgs(void)
     lua_State* state = luaCreateState();
     testOk(state != NULL, "State created for info test");
 
-    int status = luaL_dostring(state, "info()");
-    testOk(status == 0, "info() with no args succeeds");
+    char out[1024];
+    int status = runCapturingStdout(state, "info()", out, sizeof(out));
+    testOk(status == 0, "info() with no args returns cleanly");
+
+    testOk(strstr(out, "Usage:") != NULL &&
+           strstr(out, "info(library)") != NULL,
+           "info() printed the usage summary, got: %s", out);
 
     lua_close(state);
 }
@@ -1090,8 +1155,12 @@ static void testInfoNilInput(void)
 
     lua_State* state = luaCreateState();
 
-    int status = luaL_dostring(state, "info(nil)");
-    testOk(status == 0, "info(nil) succeeds");
+    char out[256];
+    int status = runCapturingStdout(state, "info(nil)", out, sizeof(out));
+    testOk(status == 0, "info(nil) returns cleanly");
+
+    testOk(strstr(out, "Input is nil") != NULL,
+           "info(nil) reported the nil input, got: %s", out);
 
     lua_close(state);
 }

@@ -41,6 +41,75 @@ static int doLua(lua_State* L, const char* code)
 }
 
 
+/*
+ * info() writes to stdout and returns nothing, so asserting its return
+ * status only proves it did not crash. Capture stdout for the duration of
+ * one call so the tests can verify the actual listing content.
+ *
+ * The original stdout file descriptor is saved with dup() and restored
+ * with dup2() -- NOT freopen to a device name -- so that wherever the test
+ * harness originally pointed stdout (a pipe/file for TAP capture under
+ * runtests, or a terminal) is preserved exactly after the capture.
+ *
+ * Runs `code` in L and copies whatever info() printed into out/outsize
+ * (NUL-terminated, possibly truncated). Returns the luaL_dostring status.
+ */
+#ifdef _WIN32
+#  include <io.h>
+#  define DUP    _dup
+#  define DUP2   _dup2
+#  define CLOSE  _close
+#  define FILENO _fileno
+#else
+#  include <unistd.h>
+#  define DUP    dup
+#  define DUP2   dup2
+#  define CLOSE  close
+#  define FILENO fileno
+#endif
+
+static int runCapturingStdout(lua_State* L, const char* code,
+                              char* out, size_t outsize)
+{
+	const char* capfile = "luaInfoCapture.out";
+
+	out[0] = '\0';
+
+	fflush(stdout);
+
+	int saved_fd = DUP(FILENO(stdout));
+	FILE* cap = fopen(capfile, "w+");
+	if (saved_fd < 0 || cap == NULL)
+	{
+		if (cap)           { fclose(cap); }
+		if (saved_fd >= 0) { CLOSE(saved_fd); }
+		return -1;
+	}
+
+	DUP2(FILENO(cap), FILENO(stdout));
+
+	int status = luaL_dostring(L, code);
+
+	fflush(stdout);
+
+	/* Restore the original stdout destination exactly. */
+	DUP2(saved_fd, FILENO(stdout));
+	CLOSE(saved_fd);
+	fclose(cap);
+
+	FILE* f = fopen(capfile, "r");
+	if (f)
+	{
+		size_t n = fread(out, 1, outsize - 1, f);
+		out[n] = '\0';
+		fclose(f);
+	}
+
+	remove(capfile);
+	return status;
+}
+
+
 /* ---- Local PV fast path tests ---- */
 
 static void testGetLocalDouble(void)
@@ -335,10 +404,17 @@ static void testInfoNoArgs(void)
 	testDiag("===== epics library: info() no args =====");
 
 	lua_State* L = luaCreateState();
-	
-	int status = doLua(L, "info()");
-	testOk(status == 0, "info() with no args doesn't crash");
-	
+
+	char out[1024];
+	int status = runCapturingStdout(L, "info()", out, sizeof(out));
+	testOk(status == 0, "info() with no args returns cleanly");
+
+	/* With no arguments info() prints a usage summary naming both forms. */
+	testOk(strstr(out, "Usage:") != NULL &&
+	       strstr(out, "info(library)") != NULL &&
+	       strstr(out, "info(object)") != NULL,
+	       "info() printed the usage summary, got: %s", out);
+
 	lua_close(L);
 }
 
@@ -347,10 +423,14 @@ static void testInfoNil(void)
 	testDiag("===== epics library: info(nil) =====");
 
 	lua_State* L = luaCreateState();
-	
-	int status = doLua(L, "info(nil)");
-	testOk(status == 0, "info(nil) doesn't crash");
-	
+
+	char out[256];
+	int status = runCapturingStdout(L, "info(nil)", out, sizeof(out));
+	testOk(status == 0, "info(nil) returns cleanly");
+
+	testOk(strstr(out, "Input is nil") != NULL,
+	       "info(nil) reported the nil input, got: %s", out);
+
 	lua_close(L);
 }
 
@@ -359,17 +439,27 @@ static void testInfoLibrary(void)
 	testDiag("===== epics library: info(epics) =====");
 
 	lua_State* L = luaCreateState();
-	
+
 	doLua(L, "epics = require('epics')");
-	int status = doLua(L, "info(epics)");
-	testOk(status == 0, "info(epics) doesn't crash");
-	
+
+	char out[1024];
+	int status = runCapturingStdout(L, "info(epics)", out, sizeof(out));
+	testOk(status == 0, "info(epics) returns cleanly");
+
+	/* info() must list the library's documented entries from epics._doc,
+	 * not just avoid crashing. These strings come from the _doc table in
+	 * luaopen_epics. */
+	testOk(strstr(out, ".get(PV")  != NULL &&
+	       strstr(out, ".put(PV")  != NULL &&
+	       strstr(out, ".pv(PV")   != NULL,
+	       "info(epics) listed the documented functions, got: %s", out);
+
 	/* Verify _doc table exists */
 	doLua(L, "result = epics._doc ~= nil");
 	lua_getglobal(L, "result");
 	testOk(lua_toboolean(L, -1), "epics._doc table exists");
 	lua_pop(L, 1);
-	
+
 	lua_close(L);
 }
 
@@ -378,12 +468,21 @@ static void testInfoPvObject(void)
 	testDiag("===== epics library: info(pv_object) =====");
 
 	lua_State* L = luaCreateState();
-	
+
 	doLua(L, "epics = require('epics')");
 	doLua(L, "pv = epics.pv('etest:test_ai')");
-	int status = doLua(L, "info(pv)");
-	testOk(status == 0, "info(pv) doesn't crash");
-	
+
+	char out[1024];
+	int status = runCapturingStdout(L, "info(pv)", out, sizeof(out));
+	testOk(status == 0, "info(pv) returns cleanly");
+
+	/* info() on a PV object must list its methods/properties from the
+	 * metatable's _doc, proving the userdata metatable path works. */
+	testOk(strstr(out, ".name") != NULL &&
+	       strstr(out, ":get(") != NULL &&
+	       strstr(out, ":put(") != NULL,
+	       "info(pv) listed the PV methods/properties, got: %s", out);
+
 	lua_close(L);
 }
 

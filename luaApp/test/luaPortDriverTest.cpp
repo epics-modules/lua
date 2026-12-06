@@ -66,8 +66,15 @@ static void testReadInt32(void)
 {
     testDiag("===== luaPortDriver (old API): readInt32 =====");
 
+    /* Seed the driver's current_value with a distinct, non-zero sentinel
+     * via the write param, then read it back. Asserting against 0.0 (the
+     * ai record's default VAL and the driver's initial current_value)
+     * would pass even if the read callback never fired, so use a value
+     * that can only appear if readInt32 actually returned current_value. */
+    testdbPutFieldOk("test:setpoint.VAL", DBF_DOUBLE, 17.0);
+
     testdbPutFieldOk("test:readback.PROC", DBF_LONG, 1);
-    testdbGetFieldEqual("test:readback.VAL", DBF_DOUBLE, 0.0);
+    testdbGetFieldEqual("test:readback.VAL", DBF_DOUBLE, 17.0);
 }
 
 static void testWriteInt32(void)

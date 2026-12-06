@@ -28,6 +28,67 @@ static int doLua(lua_State* L, const char* code)
 }
 
 
+/*
+ * Capture stdout for one luaL_dostring call so info()'s printed listing
+ * can be asserted (it returns nothing). The original stdout fd is saved
+ * with dup() and restored with dup2(), preserving wherever the harness
+ * pointed stdout (a pipe/file for TAP under runtests) exactly.
+ */
+#ifdef _WIN32
+#  include <io.h>
+#  define EV_DUP    _dup
+#  define EV_DUP2   _dup2
+#  define EV_CLOSE  _close
+#  define EV_FILENO _fileno
+#else
+#  include <unistd.h>
+#  define EV_DUP    dup
+#  define EV_DUP2   dup2
+#  define EV_CLOSE  close
+#  define EV_FILENO fileno
+#endif
+
+static int runCapturingStdout(lua_State* L, const char* code,
+                              char* out, size_t outsize)
+{
+	const char* capfile = "luaEventInfoCapture.out";
+
+	out[0] = '\0';
+
+	fflush(stdout);
+
+	int saved_fd = EV_DUP(EV_FILENO(stdout));
+	FILE* cap = fopen(capfile, "w+");
+	if (saved_fd < 0 || cap == NULL)
+	{
+		if (cap)           { fclose(cap); }
+		if (saved_fd >= 0) { EV_CLOSE(saved_fd); }
+		return -1;
+	}
+
+	EV_DUP2(EV_FILENO(cap), EV_FILENO(stdout));
+
+	int status = luaL_dostring(L, code);
+
+	fflush(stdout);
+
+	EV_DUP2(saved_fd, EV_FILENO(stdout));
+	EV_CLOSE(saved_fd);
+	fclose(cap);
+
+	FILE* f = fopen(capfile, "r");
+	if (f)
+	{
+		size_t n = fread(out, 1, outsize - 1, f);
+		out[n] = '\0';
+		fclose(f);
+	}
+
+	remove(capfile);
+	return status;
+}
+
+
 static void testFlagInitialState(void)
 {
 	testDiag("===== event flag: initial state =====");
@@ -248,14 +309,22 @@ static void testFlagInfo(void)
 
 	doLua(L, "event = require('event')");
 
-	/* info(event) should not crash */
-	int status = doLua(L, "info(event)");
-	testOk(status == 0, "info(event) succeeds");
+	char out[1024];
 
-	/* info(flag) should not crash */
+	/* info(event) must list the module's documented entries. */
+	int status = runCapturingStdout(L, "info(event)", out, sizeof(out));
+	testOk(status == 0, "info(event) returns cleanly");
+	testOk(strstr(out, "Event synchronization library") != NULL &&
+	       strstr(out, ".flag(") != NULL,
+	       "info(event) listed the library doc, got: %s", out);
+
+	/* info(flag) must list the flag object's methods from its metatable. */
 	doLua(L, "flag = event.flag()");
-	status = doLua(L, "info(flag)");
-	testOk(status == 0, "info(flag) succeeds");
+	status = runCapturingStdout(L, "info(flag)", out, sizeof(out));
+	testOk(status == 0, "info(flag) returns cleanly");
+	testOk(strstr(out, ":set()") != NULL &&
+	       strstr(out, ":wait(") != NULL,
+	       "info(flag) listed the flag methods, got: %s", out);
 
 	lua_close(L);
 }
