@@ -93,6 +93,36 @@ database links.
 |  INJJ | Input Link JJ  | INLINK | Yes |    0    |  Yes |  Yes  |       N/A        |
 
 
+### Input Aliases
+
+Each input has a description field (``ADSC`` -> ``JDSC`` for the numeric
+inputs, ``AADN`` -> ``JJDN`` for the string inputs). If a description is a
+valid Lua identifier, the input's value is **also** exposed to the script
+as a global of that name, in addition to the canonical ``A`` -> ``J`` /
+``AA`` -> ``JJ``. This lets a script refer to an input by a meaningful
+name:
+
+```
+field(INPA, "$(P)temperature")
+field(ADSC, "temperature")
+field(CODE, "return temperature * 1.8 + 32")
+```
+
+The canonical names (``A`` -> ``J``, ``AA`` -> ``JJ``) always remain
+available, so existing scripts and PCAL expressions are unaffected.
+
+A description is used as an alias only when it is a valid Lua identifier
+(``[A-Za-z_][A-Za-z0-9_]*``); the fields are 20 characters, so an alias is
+limited to 19 characters. Descriptions that are not valid identifiers
+(prose such as ``Beam current (mA)``) and Lua reserved words (``end``,
+``function``, ...) are ignored for aliasing and act purely as
+documentation. A description is also rejected, with a one-time warning,
+when it would collide with a built-in global (``A`` -> ``J``, ``AA`` ->
+``JJ``, ``self``) or when an earlier input in the same record already
+claimed the same name (first-claim-wins). No changed-flag alias (the
+``_A`` / ``_AA`` family) is created for an aliased input.
+
+
 ### Expressions
 
 The luascript record has a CODE field into which you can enter an

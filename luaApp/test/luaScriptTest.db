@@ -343,3 +343,51 @@ record(luascript, "$(P)shared_owner") {
 	field(CODE, "@luaScriptTest.lua shared_bump()")
 	field(RELO, "Every Processing")
 }
+
+# --- Description-field alias globals ---
+
+# A numeric input whose description (ADSC) is a valid Lua identifier is
+# also exposed as a same-named global in addition to A. The CODE reads the
+# alias so a working alias is required for VAL to be correct.
+record(luascript, "$(P)alias_num") {
+	field(CODE, "return temperature + 1")
+	field(INPA, "$(P)setA")
+	field(ADSC, "temperature")
+}
+
+# A string input whose description (AADN) is a valid identifier is exposed
+# as a same-named global in addition to AA.
+record(luascript, "$(P)alias_str") {
+	field(CODE, "return 'hi ' .. label")
+	field(INAA, "$(P)setAA")
+	field(AADN, "label")
+}
+
+# A description that is not a valid identifier (contains a space) creates
+# no alias; the canonical A global must still work. CODE reports whether
+# the (invalid) alias global exists.
+record(luascript, "$(P)alias_badid") {
+	field(CODE, "return A")
+	field(INPA, "$(P)setA")
+	field(ADSC, "deg C")
+}
+
+# Two inputs requesting the same alias name: first field (A) wins, the
+# duplicate on B is rejected (one-time warning). The alias must resolve to
+# A's value, not B's.
+record(luascript, "$(P)alias_dup") {
+	field(CODE, "return dup")
+	field(INPA, "$(P)setA")
+	field(INPB, "$(P)setB")
+	field(ADSC, "dup")
+	field(BDSC, "dup")
+}
+
+# A description that collides with a canonical global name (A) is rejected
+# so the alias cannot shadow the built-in. CODE returns A, which must stay
+# the input value.
+record(luascript, "$(P)alias_canon") {
+	field(CODE, "return A")
+	field(INPA, "$(P)setA")
+	field(BDSC, "A")
+}

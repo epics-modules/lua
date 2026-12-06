@@ -801,6 +801,71 @@ static void testReloSharedStateInPlace(void)
     }
 }
 
+/* ---- Description-field alias globals ---- */
+
+/* Whether a global of the given name exists (is non-nil) in the record's
+ * current state. */
+static bool aliasExists(const char* pvname, const char* global)
+{
+    lua_State* state = ownerState(pvname);
+    if (state == NULL) { return false; }
+
+    LuaStateGuard guard(state);
+    lua_getglobal(state, global);
+    bool present = !lua_isnil(state, -1);
+    lua_pop(state, 1);
+    return present;
+}
+
+/* An input whose description field is a valid Lua identifier is exposed as
+ * a same-named global, in addition to the canonical A..J / AA..JJ. A
+ * description that is not a valid identifier creates no alias. Duplicate
+ * and canonical-colliding descriptions are rejected (first-claim-wins /
+ * built-in protected) so an alias can never shadow a name scripts rely on.
+ */
+static void testDescriptionAliases(void)
+{
+    testDiag("===== Description-field alias globals =====");
+
+    /* Numeric alias: ADSC="temperature", CODE returns temperature + 1. A
+     * working alias is required for the arithmetic to be correct. */
+    testdbPutFieldOk("test:setA", DBF_DOUBLE, 20.0);
+    testdbPutFieldOk("test:alias_num.PROC", DBF_LONG, 1);
+    testdbGetFieldEqual("test:alias_num.VAL", DBF_DOUBLE, 21.0);
+    testOk(aliasExists("test:alias_num", "temperature"),
+           "numeric alias 'temperature' global is set");
+    testOk(aliasExists("test:alias_num", "A"),
+           "canonical 'A' global is still set alongside the alias");
+
+    /* String alias: AADN="label", CODE returns 'hi ' .. label. */
+    testdbPutFieldOk("test:setAA", DBF_STRING, "there");
+    testdbPutFieldOk("test:alias_str.PROC", DBF_LONG, 1);
+    testdbGetFieldEqual("test:alias_str.SVAL", DBF_STRING, "hi there");
+    testOk(aliasExists("test:alias_str", "label"),
+           "string alias 'label' global is set");
+
+    /* Non-identifier description ("deg C") creates no alias; canonical A
+     * still works so CODE (return A) yields the input value. */
+    testdbPutFieldOk("test:setA", DBF_DOUBLE, 7.0);
+    testdbPutFieldOk("test:alias_badid.PROC", DBF_LONG, 1);
+    testdbGetFieldEqual("test:alias_badid.VAL", DBF_DOUBLE, 7.0);
+    testOk(!aliasExists("test:alias_badid", "deg C"),
+           "invalid-identifier description creates no alias global");
+
+    /* Duplicate alias name: both ADSC and BDSC request "dup". First field
+     * (A) wins, so the alias resolves to A's value, not B's. */
+    testdbPutFieldOk("test:setA", DBF_DOUBLE, 11.0);
+    testdbPutFieldOk("test:setB", DBF_DOUBLE, 99.0);
+    testdbPutFieldOk("test:alias_dup.PROC", DBF_LONG, 1);
+    testdbGetFieldEqual("test:alias_dup.VAL", DBF_DOUBLE, 11.0);
+
+    /* Canonical collision: BDSC="A" must not overwrite the built-in A
+     * global, so CODE (return A) stays the input value. */
+    testdbPutFieldOk("test:setA", DBF_DOUBLE, 42.0);
+    testdbPutFieldOk("test:alias_canon.PROC", DBF_LONG, 1);
+    testdbGetFieldEqual("test:alias_canon.VAL", DBF_DOUBLE, 42.0);
+}
+
 MAIN(luaScriptTest)
 {
     testPlan(0);
@@ -912,6 +977,9 @@ MAIN(luaScriptTest)
 
     /* Issue 2: reload-in-place on a shared (named) state */
     testReloSharedStateInPlace();
+
+    /* Description-field alias globals */
+    testDescriptionAliases();
 
     testIocShutdownOk();
     testdbCleanup();

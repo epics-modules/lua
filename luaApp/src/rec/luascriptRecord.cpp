@@ -81,6 +81,29 @@ static const char STR_NAMES[STR_ARGS][3] = {"AA","BB","CC","DD","EE","FF","GG","
 static const char CHANGED_NUM_NAMES[NUM_ARGS][3] = {"_A","_B","_C","_D","_E","_F","_G","_H","_I","_J"};
 static const char CHANGED_STR_NAMES[STR_ARGS][4] = {"_AA","_BB","_CC","_DD","_EE","_FF","_GG","_HH","_II","_JJ"};
 
+/* Size of each input-description field (ADSC..JDSC, AADN..JJDN). Must
+ * match size(20) in luascriptRecord.dbd: up to 19 chars + NUL. */
+#define DESC_SIZE 20
+
+/* Lua reserved words -- rejected as alias names so an alias cannot name a
+ * global that script code is unable to reference as a bare identifier. */
+static const char* const LUA_KEYWORDS[] = {
+	"and", "break", "do", "else", "elseif", "end", "false", "for",
+	"function", "goto", "if", "in", "local", "nil", "not", "or",
+	"repeat", "return", "then", "true", "until", "while"
+};
+
+/*
+ * Tracks alias names already claimed within a single process cycle so
+ * duplicates (across both the numeric and string loops) can be rejected,
+ * first-claim-wins. Fixed capacity (every input can claim at most one
+ * alias), so no allocation.
+ */
+typedef struct AliasClaims {
+	char   names[NUM_ARGS + STR_ARGS][DESC_SIZE];
+	int    count;
+} AliasClaims;
+
 
 static long init_record(dbCommon* common, int pass);
 static long process(dbCommon* common);
@@ -119,7 +142,119 @@ typedef struct rpvtStruct {
 	short		stateReloaded; /* force changed flags true after state reload */
 	bool        my_state;
 	bool        warnedSharedReload; /* one-time warning latch: RELO on a shared state */
+	bool        warnedAliasCollision; /* one-time warning latch: description-field alias rejected */
 } rpvtStruct;
+
+
+/*
+ * Whether desc is usable as an alias global name: a non-empty, valid Lua
+ * identifier ([A-Za-z_][A-Za-z0-9_]*) that is neither a Lua reserved word
+ * nor one of the canonical globals the record already sets (A..J, AA..JJ,
+ * self). Canonical and keyword rejections keep an alias from shadowing a
+ * name scripts rely on or creating an unreferenceable global; both are
+ * silent (prose descriptions are expected to fail this test).
+ */
+static bool isLuaIdentifier(const char* desc)
+{
+	if (desc == NULL || desc[0] == '\0')    { return false; }
+
+	if (!(isalpha((unsigned char) desc[0]) || desc[0] == '_'))    { return false; }
+
+	for (const char* c = desc + 1; *c != '\0'; c++)
+	{
+		if (!(isalnum((unsigned char) *c) || *c == '_'))    { return false; }
+	}
+
+	for (unsigned i = 0; i < sizeof(LUA_KEYWORDS) / sizeof(LUA_KEYWORDS[0]); i++)
+	{
+		if (strcmp(desc, LUA_KEYWORDS[i]) == 0)    { return false; }
+	}
+
+	for (unsigned i = 0; i < NUM_ARGS; i++)
+	{
+		if (strcmp(desc, NUM_NAMES[i]) == 0)    { return false; }
+	}
+
+	for (unsigned i = 0; i < STR_ARGS; i++)
+	{
+		if (strcmp(desc, STR_NAMES[i]) == 0)    { return false; }
+	}
+
+	if (strcmp(desc, "self") == 0)    { return false; }
+
+	return true;
+}
+
+/*
+ * Reports a one-time (per record) warning that a description-field alias
+ * was rejected, latched via rpvt->warnedAliasCollision so repeated
+ * processing does not spam the log.
+ */
+static void warnAliasRejected(luascriptRecord* record, const char* reason,
+                              const char* name)
+{
+	rpvtStruct* pvt = (rpvtStruct*) record->rpvt;
+
+	if (pvt->warnedAliasCollision)    { return; }
+
+	errlogPrintf("%s: input description '%s' not used as an alias global: "
+	             "%s.\n", record->name, name, reason);
+	pvt->warnedAliasCollision = true;
+}
+
+/*
+ * If desc is a valid alias name and not already claimed this cycle, set a
+ * global of that name to the value on the top of the stack (a copy; the
+ * caller's value is left in place) and record the claim. A collision with
+ * a canonical global or an already-claimed name is rejected with a
+ * one-time warning. Returns with the stack unchanged.
+ */
+static void setAliasGlobal(luascriptRecord* record, lua_State* state,
+                           const char* desc, AliasClaims* claims)
+{
+	if (desc == NULL || desc[0] == '\0')    { return; }
+
+	/* A non-identifier description is the normal case for prose text --
+	 * silently not an alias. A collision with a canonical name looks like
+	 * an attempt at aliasing, so warn. */
+	if (!isLuaIdentifier(desc))
+	{
+		bool canonical = (strcmp(desc, "self") == 0);
+		for (unsigned i = 0; !canonical && i < NUM_ARGS; i++)
+		{
+			if (strcmp(desc, NUM_NAMES[i]) == 0)    { canonical = true; }
+		}
+		for (unsigned i = 0; !canonical && i < STR_ARGS; i++)
+		{
+			if (strcmp(desc, STR_NAMES[i]) == 0)    { canonical = true; }
+		}
+
+		if (canonical)
+		{
+			warnAliasRejected(record, "it collides with a built-in global", desc);
+		}
+
+		return;
+	}
+
+	for (int i = 0; i < claims->count; i++)
+	{
+		if (strcmp(desc, claims->names[i]) == 0)
+		{
+			warnAliasRejected(record, "a field earlier in the record already "
+			                  "claimed that name", desc);
+			return;
+		}
+	}
+
+	lua_pushvalue(state, -1);
+	lua_setglobal(state, desc);
+
+	strncpy(claims->names[claims->count], desc, DESC_SIZE - 1);
+	claims->names[claims->count][DESC_SIZE - 1] = '\0';
+	claims->count++;
+}
+
 
 extern "C"
 {
@@ -365,12 +500,13 @@ static long getFieldInfo(DBLINK* field, short* field_type, long* elements)
  * Grabs the new values of every numerical input link and
  * pushes the result to the lua stack.
  */
-static long loadNumbers(luascriptRecord* record)
+static long loadNumbers(luascriptRecord* record, AliasClaims* claims)
 {
 	lua_State* state = (lua_State*) record->state;
 
 	DBLINK* field = &record->inpa;
 	double* value = &record->a;
+	char*   desc  = record->adsc;
 
 	long status = 0;
 
@@ -389,10 +525,12 @@ static long loadNumbers(luascriptRecord* record)
 		lua_setglobal(state, CHANGED_NUM_NAMES[index]);
 
 		lua_pushnumber(state, *value);
+		setAliasGlobal(record, state, desc, claims);
 		lua_setglobal(state, NUM_NAMES[index]);
 
 		field++;
 		value++;
+		desc += DESC_SIZE;
 	}
 
 	return status;
@@ -561,7 +699,7 @@ static void* convertTable(lua_State* state, int* generated_size, epicsEnum16* ar
 	return NULL;
 }
 
-static long loadStrings(luascriptRecord* record)
+static long loadStrings(luascriptRecord* record, AliasClaims* claims)
 {
 	lua_State* state = (lua_State*) record->state;
 	rpvtStruct* pvt = (rpvtStruct*) record->rpvt;
@@ -570,6 +708,7 @@ static long loadStrings(luascriptRecord* record)
 
 	char*   strvalue = (char*) record->aa;
 	char**  prev_str = (char**) &record->paa;
+	char*   desc     = record->aadn;
 
 	long status = 0;
 
@@ -586,6 +725,7 @@ static long loadStrings(luascriptRecord* record)
 			field++;
 			prev_str++;
 			strvalue += STRING_SIZE;
+			desc += DESC_SIZE;
 			continue;
 		}
 
@@ -724,12 +864,17 @@ static long loadStrings(luascriptRecord* record)
 		lua_pushboolean(state, changed);
 		lua_setglobal(state, CHANGED_STR_NAMES[index]);
 
-		if (!linkStatus)    { lua_setglobal(state, STR_NAMES[index]); }
+		if (!linkStatus)
+		{
+			setAliasGlobal(record, state, desc, claims);
+			lua_setglobal(state, STR_NAMES[index]);
+		}
 		if (!status)        { status = linkStatus; }
 
 		field++;
 		prev_str++;
 		strvalue += STRING_SIZE;
+		desc += DESC_SIZE;
 	}
 
 	lua_pushstring(state, record->name);
@@ -933,6 +1078,7 @@ static long init_record(dbCommon* common, int pass)
 		((rpvtStruct*) record->rpvt)->luaCompleted = 0;
 		((rpvtStruct*) record->rpvt)->pcalRef = LUA_NOREF;
 		((rpvtStruct*) record->rpvt)->stateReloaded = 1;
+		((rpvtStruct*) record->rpvt)->warnedAliasCollision = false;
 		callbackSetCallback(luaExecCallback, &((rpvtStruct*) record->rpvt)->luaExecCb);
 		callbackSetUser(record, &((rpvtStruct*) record->rpvt)->luaExecCb);
 
@@ -1381,11 +1527,17 @@ static long process(dbCommon* common)
 		{
 			LuaStateGuard guard((lua_State*) record->state);
 
-			long status = loadNumbers(record);
+			/* Shared across both input loops so a description-field alias
+			 * name claimed by a numeric input is also rejected if a string
+			 * input repeats it (first-claim-wins). */
+			AliasClaims claims;
+			claims.count = 0;
+
+			long status = loadNumbers(record, &claims);
 
 			if (status)    { record->pact = FALSE; return status; }
 
-			status = loadStrings(record);
+			status = loadStrings(record, &claims);
 
 			if (status)    { record->pact = FALSE; return status; }
 

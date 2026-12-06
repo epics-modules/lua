@@ -45,6 +45,12 @@ Release 4-0
 - **luascript `POPT`/`PCAL` fields** for conditional processing, with per-input
   changed flags (`_A`-`_J`, `_AA`-`_JJ`).
 
+- **luascript input aliases:** an input description field (`ADSC`-`JDSC`,
+  `AADN`-`JJDN`) that is a valid Lua identifier exposes that input under the
+  named global in addition to `A`-`J` / `AA`-`JJ`. Names colliding with a
+  built-in global or already claimed by an earlier input are rejected with a
+  one-time warning.
+
 - **luascript `IVOA`/`IVOV` fields** controlling output behavior on script error
   (standard `menuIvoa`).
 
