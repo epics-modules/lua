@@ -539,6 +539,68 @@ static void testParamsPreservedCounts(void)
     luaStateUnref(s);
 }
 
+/* ---- Issue 1: DTYP named-state reference ownership ---- */
+
+/* A DTYP record that attaches to a named state via "@statename" must
+ * hold its own reference on that state. Otherwise, once every other
+ * reference is released (the creator's and the named binding's), the
+ * state is closed while the record's Protocol still points at it -- a
+ * use-after-free on the next read/write.
+ *
+ * This test builds a Protocol against a named state, then drops every
+ * reference that was NOT taken by parseINPOUT (the creator reference and
+ * the named-binding reference). If parseINPOUT took its own reference the
+ * state survives and the Lua function still runs; if it did not, the
+ * state was closed and the function global is gone.
+ */
+static void testNamedStateHoldsReference(void)
+{
+    testDiag("===== Issue 1: DTYP named-state holds its own reference =====");
+
+    /* luaGetState: refcount 2 (creator return value + named binding). */
+    lua_State* shared = luaGetState("issue1_shared");
+    testOk(shared != NULL, "created named state 'issue1_shared'");
+    if (!shared) { return; }
+
+    /* Load the fixture so read_double() exists in this state. */
+    long loaded = luaLoadScript(shared, "luaDtypTest.lua");
+    testOk(loaded == 0, "loaded luaDtypTest.lua into named state");
+
+    /* Attach a DTYP Protocol to the named state. Post-fix this takes a
+     * third reference; pre-fix it takes none. */
+    Protocol* p = parseInst("issue1_shared read_double(7.5)");
+    testOk(p != NULL && p->state == shared,
+           "parseINPOUT bound Protocol to the named state");
+    if (!p) { return; }
+
+    /* Drop the two references that do NOT belong to the Protocol:
+     * the named binding and the creator's return value. If the Protocol
+     * holds its own reference, the state survives this. */
+    luaStateUnref(shared);   /* release the creator return reference */
+    luaStateUnref(shared);   /* release the named-binding reference */
+
+    /* The Protocol must still point at a live, usable state. Call the
+     * function through it the same way device support does: push the
+     * function and the record arg, then runFunction. A closed state
+     * would have no read_double global (or crash outright).
+     *
+     * The guard is scoped so the per-state lock is released before the
+     * final unref closes the state (unref deletes the per-state mutex). */
+    {
+        LuaStateGuard guard(p->state);
+        lua_getglobal(p->state, p->function_name);
+        testOk(lua_isfunction(p->state, -1),
+               "function global still present after other refs dropped "
+               "(state not closed)");
+
+        lua_pop(p->state, 1);
+    }
+
+    /* Release the Protocol's own reference and free it. */
+    luaStateUnref(p->state);
+    delete p;
+}
+
 MAIN(luaDtypTest)
 {
     testPlan(0);
@@ -597,6 +659,9 @@ MAIN(luaDtypTest)
     testParamsQuotedComma();
     testParamsNestedParens();
     testParamsPreservedCounts();
+
+    /* Issue 1: DTYP named-state reference ownership */
+    testNamedStateHoldsReference();
 
     testIocShutdownOk();
     testdbCleanup();

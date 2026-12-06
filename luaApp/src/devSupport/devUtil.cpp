@@ -209,6 +209,15 @@ extern "C"
 		 * INP/OUT format:
 		 *   "@script.lua function(params) [portname]"  -- file-based
 		 *   "@statename function(params)"              -- named state
+		 *
+		 * Ownership: a Protocol always owns exactly one reference on its
+		 * state, held for the Protocol's lifetime (which, in practice,
+		 * is the IOC lifetime -- records are not destroyed at runtime).
+		 * The file-based branch gets that reference from luaCreateState;
+		 * the named branch must take one explicitly with luaStateRef so
+		 * the shared state cannot be closed out from under the record
+		 * when the creator or the named binding releases its own
+		 * reference.
 		 */
 		std::string located = luaLocateFile(std::string(output->filename));
 		
@@ -219,6 +228,7 @@ extern "C"
 			
 			if (named)
 			{
+				luaStateRef(named);
 				output->state = named;
 				return output;
 			}
