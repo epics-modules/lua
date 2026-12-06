@@ -87,6 +87,12 @@ epicsShareFunc void luaAddModule(const char* module_top);
 epicsShareFunc void luaStateRef(lua_State* state);
 epicsShareFunc void luaStateUnref(lua_State* state);
 
+/*
+ * Current reference count of a managed state (0 if untracked). For
+ * introspection and tests asserting ownership invariants.
+ */
+epicsShareFunc int luaStateRefCount(lua_State* state);
+
 epicsShareFunc void luaLockState(lua_State* state);
 epicsShareFunc void luaUnlockState(lua_State* state);
 

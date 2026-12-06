@@ -1169,35 +1169,75 @@ static void testInfoNilInput(void)
 /* Issue 5: luashBegin snapshots default_state under its mutex and takes a
  * reference on it before running the (possibly long) shell body, releasing
  * it afterwards, so the common state cannot be torn down mid-body if it is
- * later cleared/replaced on another thread. This exercises the
- * default-state path end to end: set a common state, run a script through
- * luaShell (which routes through the snapshot branch), and confirm the
- * state is still usable afterward. */
+ * later cleared/replaced on another thread.
+ *
+ * The decisive check is that the shell holds a reference WHILE the body
+ * runs. A probe C function, registered as a global on the common state and
+ * called from the fixture script, records the common state's refcount as
+ * seen from inside luashBody. On the unfixed code the shell held no
+ * reference, so the body ran at the quiescent refcount; the fix adds one,
+ * so the probe sees baseline + 1. The absolute baseline is irrelevant
+ * (other subsystems hold references on the common state) -- only the delta
+ * matters, so the test captures the quiescent count first and compares. */
+
+static lua_State* g_issue5_default = NULL;
+static int        g_issue5_refDuringBody = -1;
+
+static int l_issue5_probe(lua_State* L)
+{
+    g_issue5_refDuringBody = luaStateRefCount(g_issue5_default);
+    return 0;
+}
+
 static void testDefaultStateShellRun(void)
 {
     testDiag("===== Issue 5: luaShell on the common (default) state =====");
 
     luashSetCommonState("issue5_default");
-    lua_State* def = luaFindState("issue5_default");
-    testOk(def != NULL, "common (default) state established");
+    g_issue5_default = luaFindState("issue5_default");
+    testOk(g_issue5_default != NULL, "common (default) state established");
+    if (!g_issue5_default) { return; }
+
+    /* Quiescent refcount, before any shell call elevates it. */
+    int baseline = luaStateRefCount(g_issue5_default);
+    testDiag("quiescent common-state refcount = %d", baseline);
+
+    /* The fixture calls issue5_probe(), which records the refcount during
+     * the body, and sets issue5_marker so the end-to-end path is covered. */
+    lua_register(g_issue5_default, "issue5_probe", l_issue5_probe);
+
+    g_issue5_refDuringBody = -1;
 
     /* luaShell with NULL state routes through luashBegin's default-state
-     * snapshot branch. The fixture sets a marker global in that state. */
+     * snapshot branch. */
     luaShell("luaShellCommonStateTest.lua", NULL);
+
+    /* The decisive assertion: the shell held exactly one extra reference
+     * on the common state while the body ran. Fails on the unfixed code
+     * (which ran the body at the quiescent count). */
+    testOk(g_issue5_refDuringBody == baseline + 1,
+           "shell held a reference during the body: expected %d, got %d",
+           baseline + 1, g_issue5_refDuringBody);
+
+    /* That extra reference must be released after the body. */
+    int after = luaStateRefCount(g_issue5_default);
+    testOk(after == baseline,
+           "refcount back to baseline after the body: expected %d, got %d",
+           baseline, after);
 
     /* The common state survived the body and is still usable: the marker
      * the fixture set is readable. */
-    if (def)
     {
-        LuaStateGuard guard(def);
-        lua_getglobal(def, "issue5_marker");
-        int marker = lua_tointeger(def, -1);
-        lua_pop(def, 1);
+        LuaStateGuard guard(g_issue5_default);
+        lua_getglobal(g_issue5_default, "issue5_marker");
+        int marker = lua_tointeger(g_issue5_default, -1);
+        lua_pop(g_issue5_default, 1);
         testOk(marker == 1,
                "common state usable after shell body (marker=%d)", marker);
     }
 
     /* Clearing the common state must not disturb the still-live state. */
+    lua_State* def = g_issue5_default;
     luashSetCommonState(NULL);
     testOk(luaFindState("issue5_default") == def,
            "named state persists after clearing the common-state pointer");

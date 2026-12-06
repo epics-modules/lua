@@ -1241,6 +1241,24 @@ epicsShareFunc void luaStateUnref(lua_State* state)
 	}
 }
 
+/*
+ * Return the current reference count of a managed state, or 0 if the
+ * state is not tracked (NULL, or a raw luaL_newstate not created via
+ * luaCreateState). Intended for introspection and tests that need to
+ * assert ownership invariants (e.g. that a lock holder also holds a
+ * reference).
+ */
+epicsShareFunc int luaStateRefCount(lua_State* state)
+{
+	if (! state)    { return 0; }
+
+	epicsGuard<epicsMutex> guard(refcountMutex);
+
+	std::map<lua_State*, int>::iterator it = state_refcounts.find(state);
+
+	return (it != state_refcounts.end()) ? it->second : 0;
+}
+
 
 /*
  * Acquire the per-state lock for a lua_State. Serializes access to

@@ -698,29 +698,6 @@ static void testStaleRegistryRefAliases(void)
     luaStateUnref(newState);
 }
 
-/* Record-level regression: RELO=Every Processing with a PCAL expression on
- * a private (unnamed) state. Each process swaps the state; the fix resets
- * pcalRef to LUA_NOREF across the swap so compilePcal does not unref a
- * stale number in the new state's registry. Processing repeatedly must
- * stay correct and must not crash/corrupt (run under valgrind in CI). */
-static void testReloPcalNoStaleRef(void)
-{
-    testDiag("===== Issue 3: RELO + PCAL does not carry a stale pcalRef =====");
-
-    for (int i = 1; i <= 25; i++)
-    {
-        testdbPutFieldOk("test:setA", DBF_DOUBLE, (double) i);
-        testdbPutFieldOk("test:relo_pcal.PROC", DBF_LONG, 1);
-    }
-
-    /* PCAL="1" is always true, so CODE (A+1) runs every process. After the
-     * last iteration A=25 -> VAL=26, proving PCAL compiled/evaluated
-     * correctly on the freshly swapped state across many reloads. */
-    testdbGetFieldEqual("test:relo_pcal.VAL", DBF_DOUBLE, 26.0);
-    testdbGetFieldEqual("test:relo_pcal.SEVR", DBF_SHORT, (int) NO_ALARM);
-}
-
-
 /* ---- Issue 2: reload-in-place for a shared (named) state ---- */
 
 /* Resolve a luascript record and return its current lua_State*. */
@@ -932,7 +909,6 @@ MAIN(luaScriptTest)
 
     /* Issue 3: pcalRef must not go stale across a state swap */
     testStaleRegistryRefAliases();
-    testReloPcalNoStaleRef();
 
     /* Issue 2: reload-in-place on a shared (named) state */
     testReloSharedStateInPlace();

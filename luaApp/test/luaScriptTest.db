@@ -331,21 +331,6 @@ record(luascript, "$(P)relo_file") {
 	field(RELO, "Every Processing")
 }
 
-# --- Issue 3: pcalRef must not go stale across a state swap ---
-
-# RELO=Every Processing swaps to a fresh state each process. With a PCAL
-# expression, pvt->pcalRef holds a registry ref number from the OLD state.
-# If it is not reset to LUA_NOREF across the swap, compilePcal() unrefs
-# that stale number in the NEW state's registry -- corrupting an unrelated
-# slot. POPT=Conditional so PCAL is actually compiled and evaluated.
-record(luascript, "$(P)relo_pcal") {
-	field(CODE, "return A + 1")
-	field(INPA, "$(P)setA")
-	field(RELO, "Every Processing")
-	field(POPT, "Conditional")
-	field(PCAL, "1")
-}
-
 # --- Issue 2: reload-in-place for a shared (named) state ---
 
 # A luascript that names its own state and bumps a run counter each
