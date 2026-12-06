@@ -111,6 +111,18 @@ now exclusively means extension registration.
   support, luascript records, and the shell are serialized with a per-state
   lock, with a consistent lock order that removes an AB-BA deadlock.
 
+- **Shared Lua state lifetime** -- a cluster of use-after-free and
+  orphaning bugs around shared (named) states is fixed. A DTYP "lua" record
+  attaching to a `@statename` now holds its own reference on the shared
+  state, so the state cannot be closed out from under the record. A
+  luascript record that owns a state later shared via a name now reloads the
+  state **in place** instead of swapping it, which previously stranded every
+  other user of that name; the demotion is reported once per record. The
+  shell holds a reference on the common (default) state for the duration of a
+  script run, so the state cannot be torn down mid-run by a concurrent
+  `luaShell "<name>"`. A stale registry reference left behind when a
+  luascript record swaps to a fresh state (RELO/FRLD) is also cleared.
+
 - **luascript record "On Change" output** now detects value changes correctly.
 
 - **luascript boolean return** -- `true`/`false` from CODE now sets VAL to 1/0.
