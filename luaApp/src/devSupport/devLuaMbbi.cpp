@@ -131,12 +131,16 @@ typedef struct mbbidset {
     dset common;
     long (*read_mbbi)(struct mbbiRecord *prec);
 } mbbidset;
+#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
+#else
+#  define LUA_DEV_INIT(fn) (fn)
 #endif
 mbbidset devLuaMbbi = {
-    { 5, NULL, NULL, initRecord, NULL },
+    { 5, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
     readData
 };
 
+#undef LUA_DEV_INIT
 epicsExportAddress(dset, devLuaMbbi);
 
 }

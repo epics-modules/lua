@@ -125,12 +125,16 @@ typedef struct bidset {
     dset common;
     long (*read_bi)(struct biRecord *prec);
 } bidset;
+#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
+#else
+#  define LUA_DEV_INIT(fn) (fn)
 #endif
 bidset devLuaBi = {
-    { 5, NULL, NULL, initRecord, NULL },
+    { 5, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
     readData
 };
 
+#undef LUA_DEV_INIT
 epicsExportAddress(dset, devLuaBi);
 
 }

@@ -97,12 +97,16 @@ typedef struct lsidset {
     dset common;
     long (*read_string)(struct lsiRecord *prec);
 } lsidset;
+#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
+#else
+#  define LUA_DEV_INIT(fn) (fn)
 #endif
 lsidset devLuaLsi = {
-    { 5, NULL, NULL, initRecord, NULL },
+    { 5, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
     readData
 };
 
+#undef LUA_DEV_INIT
 epicsExportAddress(dset, devLuaLsi);
 
 }

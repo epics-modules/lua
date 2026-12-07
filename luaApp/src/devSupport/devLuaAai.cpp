@@ -94,12 +94,16 @@ typedef struct aaidset {
     dset common;
     long (*read_aai)(struct aaiRecord *prec);
 } aaidset;
+#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
+#else
+#  define LUA_DEV_INIT(fn) (fn)
 #endif
 aaidset devLuaAai = {
-    { 5, NULL, NULL, initRecord, NULL },
+    { 5, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
     readData
 };
 
+#undef LUA_DEV_INIT
 epicsExportAddress(dset, devLuaAai);
 
 }

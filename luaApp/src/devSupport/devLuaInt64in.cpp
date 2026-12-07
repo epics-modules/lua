@@ -97,12 +97,16 @@ typedef struct int64indset {
     dset common;
     long (*read_int64in)(struct int64inRecord *prec);
 } int64indset;
+#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
+#else
+#  define LUA_DEV_INIT(fn) (fn)
 #endif
 int64indset devLuaInt64in = {
-    { 5, NULL, NULL, initRecord, NULL },
+    { 5, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
     readData
 };
 
+#undef LUA_DEV_INIT
 epicsExportAddress(dset, devLuaInt64in);
 
 }

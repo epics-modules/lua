@@ -94,12 +94,16 @@ typedef struct wfdset {
     dset common;
     long (*read_wf)(struct waveformRecord *prec);
 } wfdset;
+#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
+#else
+#  define LUA_DEV_INIT(fn) (fn)
 #endif
 wfdset devLuaWaveform = {
-    { 5, NULL, NULL, initRecord, NULL },
+    { 5, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
     readData
 };
 
+#undef LUA_DEV_INIT
 epicsExportAddress(dset, devLuaWaveform);
 
 }

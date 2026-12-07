@@ -61,12 +61,16 @@ typedef struct stringoutdset {
     dset common;
     long (*write_stringout)(struct stringoutRecord *prec);
 } stringoutdset;
+#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
+#else
+#  define LUA_DEV_INIT(fn) (fn)
 #endif
 stringoutdset devLuaStringout = {
-    { 5, NULL, NULL, initRecord, NULL },
+    { 5, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
     writeData
 };
 
+#undef LUA_DEV_INIT
 epicsExportAddress(dset, devLuaStringout);
 
 }

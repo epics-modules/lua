@@ -88,13 +88,17 @@ typedef struct aidset {
     long (*read_ai)(struct aiRecord *prec);
     long (*special_linconv)(struct aiRecord *prec, int after);
 } aidset;
+#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
+#else
+#  define LUA_DEV_INIT(fn) (fn)
 #endif
 aidset devLuaAi = {
-    { 6, NULL, NULL, initRecord, NULL },
+    { 6, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
     readData,
     NULL
 };
 
+#undef LUA_DEV_INIT
 epicsExportAddress(dset, devLuaAi);
 
 }

@@ -61,12 +61,16 @@ typedef struct longoutdset {
     dset common;
     long (*write_longout)(struct longoutRecord *prec);
 } longoutdset;
+#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
+#else
+#  define LUA_DEV_INIT(fn) (fn)
 #endif
 longoutdset devLuaLongout = {
-    { 5, NULL, NULL, initRecord, NULL },
+    { 5, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
     writeData
 };
 
+#undef LUA_DEV_INIT
 epicsExportAddress(dset, devLuaLongout);
 
 }

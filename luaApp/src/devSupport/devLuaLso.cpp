@@ -61,12 +61,16 @@ typedef struct lsodset {
     dset common;
     long (*write_string)(struct lsoRecord *prec);
 } lsodset;
+#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
+#else
+#  define LUA_DEV_INIT(fn) (fn)
 #endif
 lsodset devLuaLso = {
-    { 5, NULL, NULL, initRecord, NULL },
+    { 5, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
     writeData
 };
 
+#undef LUA_DEV_INIT
 epicsExportAddress(dset, devLuaLso);
 
 }
