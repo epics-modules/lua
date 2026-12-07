@@ -56,21 +56,21 @@ static long initRecord (dbCommon* record)
 extern "C"
 {
 
-#ifndef HAS_lsodset
-typedef struct lsodset {
-    dset common;
-    long (*write_string)(struct lsoRecord *prec);
-} lsodset;
-#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
-#else
-#  define LUA_DEV_INIT(fn) (fn)
-#endif
+/* lsoRecord.h provides the lsodset type on both base 3.15 and 7, so it is
+ * never redefined here. The two differ in layout: base 3.16+/7 nests a
+ * typed dset (HAS_lsodset defined) and takes a type-safe init_record; base
+ * 3.15 is a flat DEVSUPFUN table. Pick the matching aggregate initializer. */
+#ifdef HAS_lsodset
 lsodset devLuaLso = {
-    { 5, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
+    { 5, NULL, NULL, initRecord, NULL },
     writeData
 };
-
-#undef LUA_DEV_INIT
+#else
+lsodset devLuaLso = {
+    5, NULL, NULL, (DEVSUPFUN) initRecord, NULL,
+    (DEVSUPFUN) writeData
+};
+#endif
 epicsExportAddress(dset, devLuaLso);
 
 }

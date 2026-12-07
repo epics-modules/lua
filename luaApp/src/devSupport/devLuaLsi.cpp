@@ -92,21 +92,21 @@ static long initRecord (dbCommon* record)
 extern "C"
 {
 
-#ifndef HAS_lsidset
-typedef struct lsidset {
-    dset common;
-    long (*read_string)(struct lsiRecord *prec);
-} lsidset;
-#  define LUA_DEV_INIT(fn) ((DEVSUPFUN)(fn))
-#else
-#  define LUA_DEV_INIT(fn) (fn)
-#endif
+/* lsiRecord.h provides the lsidset type on both base 3.15 and 7, so it is
+ * never redefined here. The two differ in layout: base 3.16+/7 nests a
+ * typed dset (HAS_lsidset defined) and takes a type-safe init_record; base
+ * 3.15 is a flat DEVSUPFUN table. Pick the matching aggregate initializer. */
+#ifdef HAS_lsidset
 lsidset devLuaLsi = {
-    { 5, NULL, NULL, LUA_DEV_INIT(initRecord), NULL },
+    { 5, NULL, NULL, initRecord, NULL },
     readData
 };
-
-#undef LUA_DEV_INIT
+#else
+lsidset devLuaLsi = {
+    5, NULL, NULL, (DEVSUPFUN) initRecord, NULL,
+    (DEVSUPFUN) readData
+};
+#endif
 epicsExportAddress(dset, devLuaLsi);
 
 }
