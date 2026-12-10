@@ -67,3 +67,53 @@ dbLoadRecords("my.db", "P=test:")
 
 **Returns:** the environment variable value (as a string), the iocsh
 function reference, or `nil` if not found.
+
+
+Capturing Function Output
+--------------------------
+
+### \<function\>.capture
+---
+
+Run an iocsh function and return its console output as a string.
+
+```
+<function>.capture([arguments])
+```
+
+iocsh functions print their results to the console rather than
+returning values. Every iocsh function object has a `capture` variant
+that runs the function and collects whatever it would have printed,
+returning that text instead of echoing it to the console. Turning a
+call into its capturing form is just a matter of inserting `.capture`
+before the argument list -- the arguments are otherwise unchanged.
+
+```lua
+-- A normal call prints to the console:
+dbl()
+
+-- The capture variant returns the output as a string:
+local records = dbl.capture()
+
+-- Arguments are passed exactly as they would be to the direct call:
+local info = dbpr.capture("my:record", 2)
+
+-- Outside the shell, resolve the function through the iocsh table:
+local records = iocsh.dbl.capture()
+```
+
+| Parameter | Type | Description |
+| - | - | - |
+| arguments | varies | The arguments to pass to the function. |
+
+**Returns:** the captured output as a string (an empty string if the
+function printed nothing), or `nil` if a capture buffer could not be
+created.
+
+{: .note }
+> Capture redirects the calling thread's stdout only for the duration
+> of the single command, so the rest of the shell session is
+> unaffected. Only output routed through EPICS's redirectable stdout
+> (functions built against `epicsStdio.h`, which covers the large
+> majority of iocsh functions) is captured. Output written directly to
+> the operating system's `stdout`, or to `stderr`, is not captured.

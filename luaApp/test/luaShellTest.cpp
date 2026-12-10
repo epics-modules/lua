@@ -1165,6 +1165,51 @@ static void testInfoNilInput(void)
     lua_close(state);
 }
 
+/* --- iocsh.capture() tests --- */
+
+static void testIocshCapture(void)
+{
+    testDiag("===== iocsh: func.capture() returns command output =====");
+
+    lua_State* state = luaCreateState();
+    testOk(state != NULL, "State created for capture test");
+
+    if (!state) { return; }
+
+    /* epicsEnvShow prints "NAME=value\n" through EPICS's redirectable
+     * stdout, so the .capture variant must return that exact text as a
+     * string rather than printing it to the console. The iocsh. prefix
+     * resolves epicsEnvShow to a function object carrying .capture. */
+    epicsEnvSet("LUA_CAPTURE_VAR", "captured-value");
+
+    int status = luaL_dostring(state,
+        "captured = iocsh.epicsEnvShow.capture('LUA_CAPTURE_VAR')");
+    testOk(status == LUA_OK, "func.capture runs without error");
+
+    lua_getglobal(state, "captured");
+    testOk(lua_isstring(state, -1), "func.capture returns a string");
+
+    const char* out = lua_tostring(state, -1);
+    testOk(out != NULL &&
+           strstr(out, "LUA_CAPTURE_VAR=captured-value") != NULL,
+           "captured output contains the expected text, got: '%s'",
+           out ? out : "(null)");
+    lua_pop(state, 1);
+
+    /* A command that prints nothing yields an empty string, not nil. */
+    status = luaL_dostring(state,
+        "empty = iocsh.epicsEnvShow.capture('LUA_NO_SUCH_VAR_XYZ')");
+    testOk(status == LUA_OK, "func.capture of silent command runs");
+
+    lua_getglobal(state, "empty");
+    testOk(lua_isstring(state, -1) && lua_rawlen(state, -1) == 0,
+           "capture of silent command returns an empty string");
+    lua_pop(state, 1);
+
+    epicsEnvSet("LUA_CAPTURE_VAR", "");
+    lua_close(state);
+}
+
 
 /* Issue 5: luashBegin snapshots default_state under its mutex and takes a
  * reference on it before running the (possibly long) shell body, releasing
@@ -1316,6 +1361,9 @@ MAIN(luaShellTest)
     /* info() function */
     testInfoNoArgs();
     testInfoNilInput();
+
+    /* iocsh.capture() */
+    testIocshCapture();
 
     /* Issue 5: default-state snapshot reference */
     testDefaultStateShellRun();

@@ -790,48 +790,44 @@ epicsShareFunc void luaLoadRegistered(lua_State* state)
 
 
 /*
- * Function to be run when an ioc shell object is called.
- * Constructs a line of iocsh code and then uses iocshCmd
- * to run the line. Necessary due to epics base removal of
- * access to the ioc function registrar.
+ * Serializes a range of Lua stack values into an iocsh command string
+ * of the form function_name(arg0, arg1, ...). Arguments are read from
+ * stack index first_arg through the top of the stack. Shared by the
+ * direct-call and output-capture paths.
  */
-static int l_call(lua_State* state)
+static std::string buildIocshCommand(lua_State* state, const char* function_name, int first_arg)
 {
-	lua_getfield(state, 1, "function_name");
-	const char* function_name = lua_tostring(state, lua_gettop(state));
-	lua_pop(state, 1);
+	int top = lua_gettop(state);
 
-	int given_args = lua_gettop(state) - 1;
+	std::stringstream parameters;
 
-    std::stringstream parameters;
-
-	for(int index = 0; index < given_args; index += 1)
+	for (int index = first_arg; index <= top; index += 1)
 	{
-		if (index > 0)    { parameters << ", "; }
+		if (index > first_arg)    { parameters << ", "; }
 
-		switch (lua_type(state, index + 2))
+		switch (lua_type(state, index))
 		{
 			case LUA_TNIL:
 				parameters << "0";
 				break;
 
 			case LUA_TNUMBER:
-				parameters << lua_tostring(state, index + 2);
+				parameters << lua_tostring(state, index);
 				break;
 
 			case LUA_TSTRING:
 				parameters << '"';
-				parameters << lua_tostring(state, index + 2);
+				parameters << lua_tostring(state, index);
 				parameters << '"';
 				break;
 
 			case LUA_TBOOLEAN:
-				parameters << (lua_toboolean(state, index + 2) ? "1" : "0");
+				parameters << (lua_toboolean(state, index) ? "1" : "0");
 				break;
 
 			case LUA_TLIGHTUSERDATA:
 			{
-				void* userdata = lua_touserdata(state, index + 2);
+				void* userdata = lua_touserdata(state, index);
 
 				lua_getglobal(state, "pdbbase");
 				void* pdb = lua_touserdata(state, -1);
@@ -855,9 +851,100 @@ static int l_call(lua_State* state)
 	cmd << parameters.str();
 	cmd << ")";
 
-	iocshCmd(cmd.str().c_str());
+	return cmd.str();
+}
+
+
+/*
+ * Function to be run when an ioc shell object is called.
+ * Constructs a line of iocsh code and then uses iocshCmd
+ * to run the line. Necessary due to epics base removal of
+ * access to the ioc function registrar.
+ */
+static int l_call(lua_State* state)
+{
+	lua_getfield(state, 1, "function_name");
+	const char* function_name = lua_tostring(state, lua_gettop(state));
+	lua_pop(state, 1);
+
+	std::string cmd = buildIocshCommand(state, function_name, 2);
+
+	iocshCmd(cmd.c_str());
 
 	return 0;
+}
+
+
+/*
+ * Call handler for an iocsh function object's "capture" variant, e.g.
+ * dbpr.capture("my:record", 2). Runs the function like a normal call
+ * but redirects the calling thread's stdout for the duration of that
+ * single command, returning what it would have printed as a string
+ * rather than echoing it to the console.
+ *
+ * The redirect provided by epicsSetThreadStdout is per-thread, and
+ * iocshCmd runs synchronously on the calling thread, so only the output
+ * of this one command is captured. Only output routed through EPICS's
+ * redirectable stdout (functions compiled against epicsStdio.h) is
+ * captured; direct libc stdout/stderr writes are not.
+ *
+ * Returns the captured output (an empty string if the command printed
+ * nothing), or nil if a capture buffer could not be created.
+ */
+static int l_capture(lua_State* state)
+{
+	lua_getfield(state, 1, "function_name");
+	const char* function_name = lua_tostring(state, lua_gettop(state));
+	lua_pop(state, 1);
+
+	std::string cmd = buildIocshCommand(state, function_name, 2);
+
+	/* A portable tmpfile() backs the capture: an in-memory FILE*
+	 * (open_memstream, fmemopen) is not available on all supported
+	 * targets (notably Windows, RTEMS, and vxWorks). */
+	FILE* capture = tmpfile();
+
+	if (capture == NULL)
+	{
+		/* No buffer available: run normally (output goes to console)
+		 * and signal the failure to capture with a nil return. */
+		iocshCmd(cmd.c_str());
+		lua_pushnil(state);
+		return 1;
+	}
+
+	FILE* prev = epicsGetThreadStdout();
+
+	epicsSetThreadStdout(capture);
+	iocshCmd(cmd.c_str());
+	epicsSetThreadStdout(prev);
+
+	long size = ftell(capture);
+
+	if (size <= 0)
+	{
+		fclose(capture);
+		lua_pushlstring(state, "", 0);
+		return 1;
+	}
+
+	rewind(capture);
+
+	char* buffer = (char*) malloc(sizeof(char) * size);
+
+	if (buffer == NULL)
+	{
+		fclose(capture);
+		return luaL_error(state, "Unable to allocate buffer for captured output.");
+	}
+
+	size_t read = fread(buffer, 1, size, capture);
+	fclose(capture);
+
+	lua_pushlstring(state, buffer, read);
+	free(buffer);
+
+	return 1;
 }
 
 
@@ -968,8 +1055,17 @@ static int l_iocindex(lua_State* state)
 		{NULL, NULL}
 	};
 
+	static const luaL_Reg capture_meta[] = {
+		{"__call", l_capture},
+		{NULL, NULL}
+	};
+
 	luaL_newmetatable(state, "func_meta");
 	luaL_setfuncs(state, func_meta, 0);
+	lua_pop(state, 1);
+
+	luaL_newmetatable(state, "capture_meta");
+	luaL_setfuncs(state, capture_meta, 0);
 	lua_pop(state, 1);
 
 	lua_newtable(state);
@@ -977,6 +1073,18 @@ static int l_iocindex(lua_State* state)
 
 	lua_pushstring(state, symbol_name);
 	lua_setfield(state, -2, "function_name");
+
+	/* A sibling callable that runs the same function but captures its
+	 * output, e.g. dbpr.capture("my:record", 2). It carries its own
+	 * function_name so the capture __call handler can rebuild the
+	 * command independently of the parent object. */
+	lua_newtable(state);
+	luaL_setmetatable(state, "capture_meta");
+
+	lua_pushstring(state, symbol_name);
+	lua_setfield(state, -2, "function_name");
+
+	lua_setfield(state, -2, "capture");
 
 	return 1;
 }
