@@ -1196,9 +1196,12 @@ static void testIocshCapture(void)
            out ? out : "(null)");
     lua_pop(state, 1);
 
-    /* A command that prints nothing yields an empty string, not nil. */
+    /* A command that prints nothing yields an empty string, not nil. A
+     * successful epicsEnvSet is silent on every supported base (its only
+     * diagnostics go to errlog, not stdout), unlike epicsEnvShow of a
+     * missing variable, which prints a message on base < 7.0.6 and 3.15. */
     status = luaL_dostring(state,
-        "empty = iocsh.epicsEnvShow.capture('LUA_NO_SUCH_VAR_XYZ')");
+        "empty = iocsh.epicsEnvSet.capture('LUA_CAPTURE_SILENT', 'x')");
     testOk(status == LUA_OK, "func.capture of silent command runs");
 
     lua_getglobal(state, "empty");
@@ -1207,6 +1210,7 @@ static void testIocshCapture(void)
     lua_pop(state, 1);
 
     epicsEnvSet("LUA_CAPTURE_VAR", "");
+    epicsEnvSet("LUA_CAPTURE_SILENT", "");
     lua_close(state);
 }
 
