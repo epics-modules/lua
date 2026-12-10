@@ -1,6 +1,5 @@
 #include <string>
 #include <cstring>
-#include <fstream>
 #include <sstream>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +11,21 @@
 #if defined(__vxworks) || defined(vxWorks)
 	#include <symLib.h>
 	#include <sysSymTbl.h>
+#endif
+
+/*
+ * Lightweight, readable-file existence probe. luaLocateFile may test
+ * many candidate paths before finding a hit; using std::ifstream for
+ * each test issues several syscalls per candidate (open + fstat + ...),
+ * which is painfully slow over high-latency filesystems such as RTEMS
+ * NFS. access()/_access() answers the same question in a single call.
+ */
+#ifdef _WIN32
+	#include <io.h>
+	#define LUA_FILE_READABLE(p) (_access((p), 4) == 0)   /* 4 == R_OK */
+#else
+	#include <unistd.h>
+	#define LUA_FILE_READABLE(p) (access((p), R_OK) == 0)
 #endif
 
 #include <macLib.h>
@@ -213,7 +227,7 @@ epicsShareFunc std::string luaLocateFile(std::string filename)
 	if (filename.empty())    { return std::string(""); }
 
 	/* Check if the filename is an absolute path */
-	if (filename.at(0) == '/' && std::ifstream(filename.c_str()).good())    { return filename; }
+	if (filename.at(0) == '/' && LUA_FILE_READABLE(filename.c_str()))    { return filename; }
 
 	/* Pick up any current/appended LUA_SCRIPT_PATH directories. */
 	ingestScriptPath();
@@ -225,20 +239,20 @@ epicsShareFunc std::string luaLocateFile(std::string filename)
 		for (size_t i = 0; i < env_paths.size(); i++)
 		{
 			std::string fullpath = env_paths[i] + "/" + filename;
-			if (std::ifstream(fullpath.c_str()).good())    { return fullpath; }
+			if (LUA_FILE_READABLE(fullpath.c_str()))    { return fullpath; }
 		}
 
 		for (size_t i = 0; i < registered_paths.size(); i++)
 		{
 			std::string fullpath = registered_paths[i] + "/" + filename;
-			if (std::ifstream(fullpath.c_str()).good())    { return fullpath; }
+			if (LUA_FILE_READABLE(fullpath.c_str()))    { return fullpath; }
 		}
 	}
 
 	/* Search current directory */
 	{
 		std::string fullpath = std::string("./") + filename;
-		if (std::ifstream(fullpath.c_str()).good())    { return fullpath; }
+		if (LUA_FILE_READABLE(fullpath.c_str()))    { return fullpath; }
 	}
 
 	return "";
